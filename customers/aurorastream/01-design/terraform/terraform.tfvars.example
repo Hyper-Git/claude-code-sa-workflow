@@ -1,0 +1,88 @@
+# =============================================================================
+# terraform.tfvars.example — Example variable values for AuroraStream Phase 1
+#
+# HOW TO USE:
+#   1. Copy this file to terraform.tfvars:
+#      cp terraform.tfvars.example terraform.tfvars
+#   2. Replace the placeholder values with your real values
+#   3. Never commit terraform.tfvars to Git — it may contain sensitive paths
+#      (add it to .gitignore)
+#
+# IMPORTANT: Do NOT put passwords or secret keys in this file.
+# Sensitive values (DB passwords, API keys) are managed by AWS Secrets Manager.
+# =============================================================================
+
+# --- Core project identity ---
+project     = "aurorastream"
+environment = "dev"   # Change to "staging" or "prod" for other environments
+aws_region  = "eu-west-1"   # GDPR data residency — MUST be an EU region
+
+# --- Networking ---
+vpc_cidr             = "10.0.0.0/16"
+public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
+private_subnet_cidrs = ["10.0.10.0/24", "10.0.11.0/24"]
+data_subnet_cidrs    = ["10.0.20.0/24", "10.0.21.0/24"]
+
+# --- EC2 monolith ---
+# Find the latest Amazon Linux 2023 AMI for eu-west-1:
+#   aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 --region eu-west-1
+ec2_ami_id           = "ami-REPLACE-WITH-CURRENT-AL2023-AMI"
+ec2_instance_type    = "r6i.large"   # 2 vCPU / 16 GB — Java monolith baseline
+
+# ASG sizing: start small, scale up based on Phase 1 CloudWatch metrics
+asg_min_size         = 1
+asg_max_size         = 4   # Hard ceiling — change requires Terraform apply
+asg_desired_capacity = 1
+
+# SSH key pair: leave empty to disable SSH (use SSM Session Manager instead)
+# To create: aws ec2 create-key-pair --key-name aurorastream-dev --region eu-west-1
+key_pair_name        = ""   # Recommended: leave empty, use SSM Session Manager
+
+# --- RDS Aurora PostgreSQL ---
+aurora_instance_class        = "db.r6g.large"   # 2 vCPU / 16 GB — right-size after Phase 1 metrics
+aurora_engine_version        = "15.4"           # Must match existing PostgreSQL version
+aurora_db_name               = "aurorastream"   # Match the existing database name
+aurora_master_username       = "auroraadmin"    # Avoid "admin", "postgres", or "root"
+aurora_backup_retention_days = 7                # 7 days minimum for GDPR compliance
+
+# --- ElastiCache Redis ---
+redis_node_type          = "cache.r6g.large"   # 2 vCPU / 13 GB — right-size after Phase 1 metrics
+redis_engine_version     = "7.1"               # Match existing self-managed Redis version
+redis_num_cache_clusters = 2                   # 2 = Multi-AZ (primary + 1 replica)
+
+# --- S3 ---
+# The suffix makes the bucket name globally unique.
+# Use your AWS account ID (12 digits) or a random string.
+# Find your account ID: aws sts get-caller-identity --query Account --output text
+artifacts_bucket_suffix = "123456789012"   # Replace with your 12-digit AWS account ID
+
+# --- ACM Certificate ---
+# The ALB HTTPS listener requires an ACM certificate.
+# Create or import your certificate in ACM (eu-west-1) BEFORE running terraform apply.
+# See GETTING_STARTED.md Step 4 for step-by-step instructions.
+# If you leave this empty, the HTTPS listener is not created (HTTP only).
+# After obtaining the ARN, set this value and re-run terraform apply.
+acm_certificate_arn = ""   # Example: "arn:aws:acm:eu-west-1:123456789012:certificate/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+# --- CodePipeline / CodeBuild ---
+# Create the CodeStar Connection FIRST in the console, then paste the ARN here.
+# Console: CodePipeline → Settings → Connections → Create connection (GitHub)
+# After creating: click "Update pending connection" to authenticate with GitHub
+codestar_connection_arn = "arn:aws:codestar-connections:eu-west-1:123456789012:connection/REPLACE-WITH-YOUR-CONNECTION-ID"
+repo_owner              = "aurorastream"           # GitHub org or user name
+repo_name               = "aurorastream-monolith"  # Repository name
+repo_branch             = "main"                   # Branch to trigger the pipeline
+build_compute_type      = "BUILD_GENERAL1_SMALL"   # Sufficient for Maven builds; upgrade if builds are slow
+build_image             = "aws/codebuild/standard:7.0"  # Includes Java 17, Maven 3.9, Docker
+
+# --- CloudWatch observability ---
+log_retention_days = 90    # 90 days minimum — extend for longer audit windows
+alarm_email        = "platform-team@aurorastream.com"  # Team inbox (not a personal address)
+
+# --- KMS ---
+kms_deletion_window_days = 30  # 30 days grace period before key is permanently deleted
+
+# --- Terraform state backend ---
+# These MUST match the manually-created resources from GETTING_STARTED.md
+tf_state_bucket     = "aurorastream-terraform-state"
+tf_state_lock_table = "aurorastream-terraform-locks"
